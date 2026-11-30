@@ -6,7 +6,7 @@
 (function () {
   var ROOT = "/consoledealers";
   var BASE = "/consoledealers";
-  var BUILD = "mx3aaovy";
+  var BUILD = "mx3awkyg";
   var ACCOUNTS = {"demo-kabelo":"/consoledealers","demo-sipho":"/consoledealers/seller","demo-pixelvault":"/consoledealers/dealer"};
   var GO = window.__go || {};
   var FACTS = window.__facts || {};
@@ -18,6 +18,19 @@
     var old = JSON.parse(localStorage.getItem(KEY) || "null");
     if (old && old.build === BUILD) memory = old;
   } catch {}
+  // A phone holding an old copy of the page gets the new one, once per build.
+  fetch(ROOT + "/build.txt", { cache: "no-store" })
+    .then(function (r) {
+      return r.ok ? r.text() : BUILD;
+    })
+    .then(function (now) {
+      now = now.trim();
+      if (!now || now === BUILD || sessionStorage.getItem("cd-build") === now) return;
+      sessionStorage.setItem("cd-build", now);
+      location.reload();
+    })
+    .catch(function () {});
+
   function remember() {
     try {
       localStorage.setItem(KEY, JSON.stringify(memory));
@@ -335,6 +348,22 @@
     true,
   );
 
+  // The filter form remembers what you picked.
+  function fillForms(q) {
+    [].forEach.call(document.querySelectorAll('form[action*="/listings"]'), function (f) {
+      [].forEach.call(f.elements, function (e) {
+        if (!e.name || e.type === "hidden" || e.type === "search") return;
+        var all = q.getAll(e.name);
+        if (e.type === "checkbox" || e.type === "radio") e.checked = all.indexOf(e.value) > -1 || (e.type === "radio" && !e.value && !all.join(""));
+        else if (all.length) e.value = all[0];
+      });
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest('button[aria-haspopup="dialog"]');
+    if (b && /Filters/.test(b.textContent)) setTimeout(fillForms, 60, new URLSearchParams(location.search));
+  });
+
   // Listings: filter and sort what's already on the page, with CSS so React's DOM is untouched.
   function filter(words_too) {
     if (location.pathname.replace(/\/$/, "") !== BASE + "/listings") return;
@@ -353,6 +382,7 @@
         (!q.get("type") || d.type === q.get("type")) &&
         (!q.get("model") || d.model === q.get("model")) &&
         (!q.get("province") || d.province === q.get("province")) &&
+        (!q.get("verified") || d.verified === "1") &&
         (!q.get("seller") || d.seller === q.get("seller")) &&
         (!conditions.length || conditions.indexOf(d.condition) > -1) &&
         (!min || Number(d.cents) >= min) &&
@@ -381,6 +411,17 @@
     style.textContent = css;
     // Text changes wait until React has hydrated, or it would see a mismatch.
     if (!words_too) return;
+    fillForms(q);
+    var chip = document.querySelector("[data-verified-chip]");
+    if (chip && q.get("verified")) {
+      chip.style.cssText = "border-color:#ff6a00;background:rgba(255,106,0,.12);color:#f4f4f2";
+      chip.addEventListener("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        q.delete("verified");
+        location.search = String(q);
+      }, true);
+    }
     var count = document.querySelector('section[aria-label="Results"] p[aria-live]');
     if (count) count.textContent = keep.length === 1 ? "1 listing" : keep.length + " listings";
     var names = { playstation: "PlayStation", xbox: "Xbox", nintendo: "Nintendo", "pc-handheld": "PC handhelds", retro: "Retro", console: "Consoles", game: "Games", controller: "Controllers", accessory: "Accessories" };
