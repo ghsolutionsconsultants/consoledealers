@@ -6,7 +6,7 @@
 (function () {
   var ROOT = "/consoledealers";
   var BASE = "/consoledealers/dealer";
-  var BUILD = "mx36cwrq";
+  var BUILD = "mx378ri2";
   var ACCOUNTS = {"demo-kabelo":"/consoledealers","demo-sipho":"/consoledealers/seller","demo-pixelvault":"/consoledealers/dealer"};
   var GO = window.__go || {};
   var FACTS = window.__facts || {};
@@ -65,6 +65,21 @@
     } catch {}
     return realFetch.apply(this, arguments);
   };
+
+  // Fetch the next page as the finger goes down, so it's there when it lifts.
+  var fetched = {};
+  function fetchAhead(e) {
+    var a = e.target.closest && e.target.closest("a[href]");
+    if (!a || a.origin !== location.origin || fetched[a.pathname] || a.pathname.indexOf(ROOT) !== 0) return;
+    fetched[a.pathname] = 1;
+    var l = document.createElement("link");
+    if (!l.relList || !l.relList.supports("prefetch")) return void realFetch(a.pathname).catch(function () {}); // Safari
+    l.rel = "prefetch";
+    l.href = a.pathname;
+    document.head.appendChild(l);
+  }
+  document.addEventListener("touchstart", fetchAhead, { passive: true, capture: true });
+  document.addEventListener("pointerover", fetchAhead, { passive: true, capture: true });
 
   function fields(form, submitter) {
     var out = {};
