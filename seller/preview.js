@@ -6,7 +6,7 @@
 (function () {
   var ROOT = "/consoledealers";
   var BASE = "/consoledealers/seller";
-  var BUILD = "mx3ioxp9";
+  var BUILD = "mx3j9ieh";
   var ACCOUNTS = {"demo-kabelo":"/consoledealers","demo-sipho":"/consoledealers/seller","demo-pixelvault":"/consoledealers/dealer"};
   var GO = window.__go || {};
   var FACTS = window.__facts || {};
@@ -139,6 +139,36 @@
         });
     });
 
+  // ------------------------------------------------------------------- bag
+  function rands(cents) {
+    var whole = String(Math.floor(cents / 100)).replace(/\B(?=(\d{3})+$)/g, ",");
+    return "R" + whole + (cents % 100 ? "." + ("0" + (cents % 100)).slice(-2) : "");
+  }
+  if (here === "/pay/bag/")
+    ready(function () {
+      var items = memory.bag || [];
+      var h = document.querySelector("main h1");
+      if (!h) return;
+      h.textContent = rands(
+        items.reduce(function (t, b) {
+          return t + b.cents;
+        }, 0),
+      );
+      h.nextElementSibling.textContent = items.length === 1 ? "1 item" : items.length + " items";
+    });
+  if (here === "/orders/")
+    ready(function () {
+      if (!memory.paid) return;
+      var p = document.createElement("p");
+      p.setAttribute("role", "status");
+      p.style.cssText = "margin-top:20px;border-radius:16px;padding:16px;font-weight:600;background:rgba(25,195,125,.15);color:#19c37d";
+      p.textContent = "Paid. " + (memory.paid === 1 ? "Your order is with the seller" : "All " + memory.paid + " orders are with the sellers") + " to confirm.";
+      var main = document.querySelector("main h1");
+      if (main) main.closest("[data-cj-perch]").after(p);
+      memory.paid = 0;
+      remember();
+    });
+
   // ----------------------------------------------------------------- orders
   if (FACTS.order)
     ready(function () {
@@ -199,7 +229,7 @@
         if (pic && it.img) {
           pic.removeAttribute("srcset");
           pic.src = it.img;
-        }
+        } else if (pic) pic.style.visibility = "hidden";
         list.insertBefore(li, list.firstChild);
       });
   });
@@ -329,6 +359,50 @@
         }
         var to = GO[f.fulfilment + (f.protection ? "+" : "")];
         if (to) return void (location.href = to);
+      }
+      // The bag: one payment, one order per item.
+      if (here === "/bag/" && GO["*pay"]) {
+        var rows = all("[data-bag-row]", form).filter(function (r) {
+          return r.dataset.how;
+        });
+        if (form.querySelector("#line1")) {
+          var gap = ["name", "phone", "line1", "city", "province", "postalCode"].filter(function (k) {
+            return !f[k];
+          })[0];
+          if (gap) {
+            toast("Fill in your delivery details. They stay on this device.");
+            var where = form.querySelector("#" + gap);
+            if (where) where.focus();
+            return;
+          }
+          f.provinceName = picked(form, "province");
+          memory.address = f;
+        }
+        memory.bag = rows.map(function (r) {
+          var img = r.querySelector("img");
+          var how = r.dataset.how;
+          return { id: r.dataset.bagRow, title: r.dataset.title, cents: Number(r.dataset.total), img: img ? img.currentSrc || img.src : "", url: BASE + "/orders/" + r.dataset.bagRow + "-" + how.replace("+", "-safe").replace("_", "-") + "-0/" };
+        });
+        remember();
+        if (memory.bag.length) location.href = GO["*pay"];
+        return;
+      }
+      if (here === "/pay/bag/" && label === "Approve the test payment") {
+        (memory.bag || []).forEach(function (b, i) {
+          memory.orders[b.id] = { url: b.url, title: b.title, status: "Paid", tone: "", img: b.img, total: rands(b.cents), when: Date.now() + i };
+        });
+        var bought = (memory.bag || []).map(function (b) {
+          return b.id;
+        });
+        var left = (document.cookie.match(/(?:^|; )cd_bag=([^;]*)/) || ["", ""])[1].split(".").filter(function (id) {
+          return id && bought.indexOf(id) < 0;
+        });
+        document.cookie = "cd_bag=" + left.join(".") + "; path=" + BASE + "; max-age=" + (left.length ? 2592000 : 0) + "; samesite=lax";
+        memory.bag = null;
+        memory.paid = bought.length;
+        remember();
+        location.href = BASE + "/orders/";
+        return;
       }
       if (GO["*service"] && form.querySelector("#description")) {
         if (!picked(form, "modelSlug") || (f.description || "").trim().length < 10) {
