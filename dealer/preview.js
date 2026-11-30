@@ -1,0 +1,390 @@
+/*
+ * Static preview helpers. There is no server on GitHub Pages, so this script
+ * links up the screens build.mjs recorded, filters listings in the browser, and
+ * keeps what you do (saved items, messages, orders) on this device only.
+ */
+(function () {
+  var ROOT = "/consoledealers";
+  var BASE = "/consoledealers/dealer";
+  var BUILD = "mx2vn1wz";
+  var ACCOUNTS = {"demo-kabelo":"/consoledealers","demo-sipho":"/consoledealers/seller","demo-pixelvault":"/consoledealers/dealer"};
+  var GO = window.__go || {};
+  var FACTS = window.__facts || {};
+  var KEY = "cd-preview:" + BASE;
+  var here = location.pathname.slice(BASE.length) || "/";
+
+  var memory = { build: BUILD, saved: null, orders: {}, chats: {}, address: null, service: null };
+  try {
+    var old = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (old && old.build === BUILD) memory = old;
+  } catch {}
+  function remember() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(memory));
+    } catch {}
+  }
+  function ready(fn) {
+    // After React has settled, or it would see a mismatch.
+    window.addEventListener("load", function () {
+      setTimeout(fn, 900);
+    });
+  }
+  function all(sel, root) {
+    return [].slice.call((root || document).querySelectorAll(sel));
+  }
+
+  var note;
+  function toast(text) {
+    if (!note) {
+      note = document.createElement("div");
+      note.setAttribute("role", "status");
+      note.style.cssText = "position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:100;width:max-content;max-width:min(92vw,420px);background:#ff6a00;color:#0b0b0c;font:600 15px/1.35 system-ui,sans-serif;padding:12px 16px;border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.6);text-align:center";
+      document.body.appendChild(note);
+    }
+    note.textContent = text || "That part needs the full site. Everything else here can be tried.";
+    note.style.display = "block";
+    clearTimeout(note._t);
+    note._t = setTimeout(function () {
+      note.style.display = "none";
+    }, 4200);
+  }
+
+  // Router data requests can't be answered by static files: fail fast so links load the page itself.
+  var realFetch = window.fetch;
+  window.fetch = function (input, init) {
+    try {
+      var url = typeof input === "string" ? input : (input && input.url) || String(input);
+      if (url.indexOf("_rsc=") > -1) return Promise.resolve(new Response("", { status: 404, headers: { "content-type": "text/html" } }));
+      var h = init && init.headers;
+      var action = h && (typeof h.get === "function" ? h.get("next-action") : h["next-action"] || h["Next-Action"]);
+      if (action) {
+        // Publishing a listing is the one form sent from script.
+        toast(here === "/sell/" ? "Your listing is ready. On the full site it goes live now." : "");
+        return new Promise(function () {});
+      }
+    } catch {}
+    return realFetch.apply(this, arguments);
+  };
+
+  function fields(form, submitter) {
+    var out = {};
+    new FormData(form, submitter || undefined).forEach(function (v, k) {
+      if (typeof v === "string" && k.charAt(0) !== "$") out[k] = v;
+    });
+    return out;
+  }
+
+  // ------------------------------------------------------------------ saved
+  function savedIds() {
+    if (memory.saved) return memory.saved;
+    return BASE === ROOT ? ["l-switch-oled"] : [];
+  }
+  function paintHeart() {
+    var m = /^\/listings\/([^/]+)\/$/.exec(here);
+    if (!m) return;
+    all('button[aria-label="Save for later"],button[aria-label="Remove from saved"]').forEach(function (b) {
+      var on = savedIds().indexOf(m[1]) > -1;
+      b.setAttribute("aria-pressed", String(on));
+      b.setAttribute("aria-label", on ? "Remove from saved" : "Save for later");
+      var svg = b.querySelector("svg");
+      if (svg) svg.style.cssText = on ? "fill:#ff6a00;color:#ff6a00" : "fill:none;color:inherit";
+    });
+  }
+  ready(paintHeart);
+  if (here === "/saved/")
+    ready(function () {
+      if (!memory.saved) return;
+      realFetch(BASE + "/listings/")
+        .then(function (r) {
+          return r.text();
+        })
+        .then(function (html) {
+          var doc = new DOMParser().parseFromString(html, "text/html");
+          var grid = document.querySelector("main ul.grid");
+          if (!grid) return;
+          grid.innerHTML = "";
+          savedIds().forEach(function (id) {
+            var card = doc.querySelector('article[data-lid="' + id + '"]');
+            if (card) grid.appendChild(document.importNode(card.closest("li"), true));
+          });
+          if (!grid.children.length) grid.innerHTML = '<li style="grid-column:1/-1;padding:40px 0;text-align:center;color:#b5b5bc">Nothing saved yet. Tap the heart on a listing.</li>';
+        });
+    });
+
+  // ----------------------------------------------------------------- orders
+  if (FACTS.order)
+    ready(function () {
+      var pill = document.querySelector("main .rounded-full");
+      var img = document.querySelector("main img");
+      var total = all("main dt").filter(function (d) {
+        return d.textContent === "Total" || d.textContent === "You receive";
+      })[0];
+      memory.orders[FACTS.order.listing] = {
+        url: location.pathname,
+        title: FACTS.order.title,
+        status: pill ? pill.textContent : "Paid",
+        tone: pill ? pill.className : "",
+        img: img && img.closest(".rounded-2xl") ? img.currentSrc || img.src : "",
+        total: total && total.nextElementSibling ? total.nextElementSibling.textContent : "",
+        when: Date.now(),
+      };
+      remember();
+      var box = document.querySelector("main address");
+      var a = memory.address;
+      if (box && a && BASE === ROOT) {
+        var lines = [a.name, a.line1 + (a.line2 ? ", " + a.line2 : ""), a.city + ", " + (a.provinceName || "") + ", " + a.postalCode, a.phone];
+        box.textContent = "";
+        lines.forEach(function (l) {
+          box.appendChild(document.createTextNode(l));
+          box.appendChild(document.createElement("br"));
+        });
+      }
+    });
+  ready(function () {
+    var m = /^\/listings\/([^/]+)\/$/.exec(here);
+    var o = m && memory.orders[m[1]];
+    if (o && BASE === ROOT)
+      all('a[href^="' + BASE + '/checkout/"]').forEach(function (a) {
+        a.setAttribute("href", o.url);
+        a.textContent = "See your order";
+      });
+    if (here !== "/orders/" || BASE !== ROOT) return;
+    var list = document.querySelector("main ul.divide-y");
+    var model = list && list.querySelector("li");
+    if (!model) return;
+    Object.keys(memory.orders)
+      .sort(function (x, y) {
+        return memory.orders[x].when - memory.orders[y].when;
+      })
+      .forEach(function (id) {
+        var it = memory.orders[id];
+        var li = model.cloneNode(true);
+        li.querySelector("a").setAttribute("href", it.url);
+        var title = li.querySelector(".truncate");
+        title.textContent = it.title;
+        title.nextElementSibling.textContent = it.total + " · just now";
+        var pill = li.querySelector(".rounded-full");
+        pill.textContent = it.status;
+        if (it.tone) pill.className = it.tone + " mt-1.5";
+        if (pill.nextElementSibling) pill.nextElementSibling.remove();
+        var pic = li.querySelector("img");
+        if (pic && it.img) {
+          pic.removeAttribute("srcset");
+          pic.src = it.img;
+        }
+        list.insertBefore(li, list.firstChild);
+      });
+  });
+
+  // --------------------------------------------------------------- messages
+  var thread = /^\/messages\/([^/]+)\/$/.exec(here);
+  function bubble(text) {
+    var ol = document.querySelector('ol[aria-label="Messages"]');
+    if (!ol) return;
+    var li = document.createElement("li");
+    var row = document.createElement("div");
+    row.style.cssText = "display:flex;justify-content:flex-end;margin-top:8px";
+    var b = document.createElement("div");
+    b.style.cssText = "max-width:85%;background:#ff6a00;color:#0b0b0c;border-radius:10px;padding:8px 14px;font-size:15px;line-height:1.35;white-space:pre-line;overflow-wrap:anywhere";
+    b.textContent = text;
+    row.appendChild(b);
+    li.appendChild(row);
+    ol.appendChild(li);
+    li.scrollIntoView({ block: "center" });
+  }
+  if (thread)
+    ready(function () {
+      var mine = memory.chats[thread[1]] || [];
+      // The recorded chat opens with the standard question; show what was really typed.
+      if (/^about-/.test(thread[1]) && mine.length) {
+        var last = all('ol[aria-label="Messages"] li').pop();
+        if (last) last.remove();
+      }
+      mine.forEach(bubble);
+    });
+
+  // --------------------------------------------------------------- services
+  if (FACTS.service && memory.service)
+    ready(function () {
+      var s = memory.service;
+      var h = document.querySelector("main h1");
+      if (h && s.model) h.textContent = s.model;
+      all("main dt").forEach(function (dt) {
+        var v = { Condition: s.condition, Problems: s.problems, Where: s.where }[dt.textContent];
+        if (v && dt.nextElementSibling) dt.nextElementSibling.textContent = v;
+      });
+      all("main p").forEach(function (p) {
+        if (/What you typed shows here/.test(p.textContent)) p.textContent = s.description;
+      });
+    });
+  function chosen(form, name) {
+    return all('input[name="' + name + '"]:checked', form).map(function (i) {
+      var l = i.closest("label");
+      var b = l && (l.querySelector(".font-bold") || l);
+      return b ? b.textContent.trim() : "";
+    });
+  }
+  function picked(form, id) {
+    var el = form.querySelector("#" + id);
+    return el && el.selectedIndex > 0 ? el.options[el.selectedIndex].textContent : "";
+  }
+
+  document.addEventListener(
+    "submit",
+    function (e) {
+      var form = e.target;
+      var action = form.getAttribute("action") || "";
+      var method = (form.getAttribute("method") || "get").toLowerCase();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      var f = fields(form, e.submitter);
+      if (method === "get" && action.charAt(0) === "/") {
+        var q = new URLSearchParams();
+        Object.keys(f).forEach(function (k) {
+          if (f[k] !== "") q.append(k, f[k]);
+        });
+        all("input:checked", form).forEach(function (i) {
+          if (i.name && q.getAll(i.name).indexOf(i.value) < 0) q.append(i.name, i.value);
+        });
+        var path = action.indexOf(BASE) === 0 ? action : BASE + action;
+        location.href = path.replace(/\/?$/, "/") + (String(q) ? "?" + q : "");
+        return;
+      }
+      // Choosing a sample account opens that person's copy of the site.
+      if (f.account && ACCOUNTS[f.account]) {
+        var next = f.next && f.next.charAt(0) === "/" && f.next !== "/" ? f.next.replace(/\/?$/, "/") : "/account/";
+        location.href = ACCOUNTS[f.account] + (f.account === "demo-kabelo" ? next : "/account/");
+        return;
+      }
+      var label = e.submitter ? (e.submitter.textContent || "").trim() || e.submitter.getAttribute("aria-label") || "" : "";
+      if (label === "Sign out") return void location.assign(ROOT + "/signin/");
+      if (/Save for later|Remove from saved/.test(label)) {
+        var id = here.split("/")[2];
+        var ids = savedIds().slice();
+        var at = ids.indexOf(id);
+        if (at > -1) ids.splice(at, 1);
+        else ids.unshift(id);
+        memory.saved = ids;
+        remember();
+        paintHeart();
+        return;
+      }
+      if (f.body !== undefined && thread) {
+        if (!f.body.trim()) return;
+        (memory.chats[thread[1]] = memory.chats[thread[1]] || []).push(f.body);
+        remember();
+        bubble(f.body);
+        form.reset();
+        return;
+      }
+      if (f.body !== undefined && GO["*message"]) {
+        var name = GO["*message"].split("/").slice(-2)[0];
+        (memory.chats[name] = memory.chats[name] || []).push(f.body);
+        remember();
+        location.href = GO["*message"];
+        return;
+      }
+      if (/^\/checkout\//.test(here)) {
+        if (f.fulfilment !== "collection") {
+          var missing = ["name", "phone", "line1", "city", "province", "postalCode"].filter(function (k) {
+            return !f[k];
+          })[0];
+          if (missing) {
+            var el = form.querySelector("#" + missing);
+            toast("Fill in your delivery details. They stay on this device.");
+            if (el) el.focus();
+            return;
+          }
+          f.provinceName = picked(form, "province");
+          memory.address = f;
+          remember();
+        }
+        var to = GO[f.fulfilment + (f.protection ? "+" : "")];
+        if (to) return void (location.href = to);
+      }
+      if (GO["*service"] && form.querySelector("#description")) {
+        if (!picked(form, "modelSlug") || (f.description || "").trim().length < 10) {
+          toast("Choose the model and tell us a little more first.");
+          return;
+        }
+        memory.service = { model: picked(form, "modelSlug"), condition: chosen(form, "condition")[0] || "", problems: chosen(form, "problems").join(", "), where: f.city + ", " + picked(form, "province"), description: f.description };
+        remember();
+        location.href = GO["*service"];
+        return;
+      }
+      if (f.note !== undefined && f.note.trim().length < 10) return void toast("Say what's wrong in a sentence or two.");
+      if (GO[label]) return void (location.href = GO[label]);
+      if (/report\/$/.test(here)) return void toast("On the full site a moderator gets this report.");
+      toast();
+    },
+    true,
+  );
+
+  // Listings: filter and sort what's already on the page, with CSS so React's DOM is untouched.
+  function filter(words_too) {
+    if (location.pathname.replace(/\/$/, "") !== BASE + "/listings") return;
+    var q = new URLSearchParams(location.search);
+    if (!String(q)) return;
+    var cards = [].slice.call(document.querySelectorAll("article[data-lid]"));
+    if (!cards.length) return;
+    var words = (q.get("q") || "").toLowerCase().split(/\s+/).filter(Boolean);
+    var min = Number((q.get("min") || "").replace(/\D/g, "")) * 100;
+    var max = Number((q.get("max") || "").replace(/\D/g, "")) * 100;
+    var conditions = q.getAll("condition");
+    var keep = cards.filter(function (c) {
+      var d = c.dataset;
+      return (
+        (!q.get("platform") || d.platform === q.get("platform")) &&
+        (!q.get("type") || d.type === q.get("type")) &&
+        (!q.get("model") || d.model === q.get("model")) &&
+        (!q.get("province") || d.province === q.get("province")) &&
+        (!q.get("seller") || d.seller === q.get("seller")) &&
+        (!conditions.length || conditions.indexOf(d.condition) > -1) &&
+        (!min || Number(d.cents) >= min) &&
+        (!max || Number(d.cents) <= max) &&
+        words.every(function (w) {
+          return d.text.indexOf(w) > -1;
+        })
+      );
+    });
+    var sort = q.get("sort");
+    keep.sort(function (a, b) {
+      if (sort === "price_asc") return a.dataset.cents - b.dataset.cents;
+      if (sort === "price_desc") return b.dataset.cents - a.dataset.cents;
+      return a.dataset.when < b.dataset.when ? 1 : -1;
+    });
+    var ids = keep.map(function (c) {
+      return c.dataset.lid;
+    });
+    var css = cards
+      .map(function (c) {
+        var i = ids.indexOf(c.dataset.lid);
+        return 'li:has(>article[data-lid="' + c.dataset.lid + '"]){' + (i < 0 ? "display:none" : "order:" + i) + "}";
+      })
+      .join("");
+    var style = document.getElementById("preview-filter") || document.head.appendChild(Object.assign(document.createElement("style"), { id: "preview-filter" }));
+    style.textContent = css;
+    // Text changes wait until React has hydrated, or it would see a mismatch.
+    if (!words_too) return;
+    var count = document.querySelector('section[aria-label="Results"] p[aria-live]');
+    if (count) count.textContent = keep.length === 1 ? "1 listing" : keep.length + " listings";
+    var names = { playstation: "PlayStation", xbox: "Xbox", nintendo: "Nintendo", "pc-handheld": "PC handhelds", retro: "Retro", console: "Consoles", game: "Games", controller: "Controllers", accessory: "Accessories" };
+    var h1 = document.querySelector("main h1");
+    var title = [names[q.get("platform")], names[q.get("type")]].filter(Boolean).join(" ") || (q.get("q") ? "Results for “" + q.get("q") + "”" : max && !min ? "Under R" + (max / 100).toLocaleString("en-US") : "");
+    if (h1 && title) h1.textContent = title;
+    [].forEach.call(document.querySelectorAll('nav[aria-label="Platforms"] a, nav[aria-label="Product types"] a'), function (a) {
+      var p = new URL(a.href).searchParams;
+      var on = (q.get("platform") && a.textContent.trim() === names[q.get("platform")]) || (q.get("type") && a.textContent.trim() === names[q.get("type")]);
+      if (on) a.style.cssText = "border-color:#ff6a00;background:rgba(255,106,0,.12);color:#f4f4f2";
+      else if (String(p) === "" && q.get("platform")) a.style.cssText = "border-color:#2c2c31;background:none";
+    });
+  }
+  window.addEventListener("load", function () {
+    setTimeout(filter, 900, true);
+    setTimeout(filter, 2600, true);
+  });
+  // Hide before paint as well, so unfiltered cards don't flash.
+  document.addEventListener("DOMContentLoaded", function () {
+    filter(false);
+  });
+})();
