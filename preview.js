@@ -6,7 +6,7 @@
 (function () {
   var ROOT = "/consoledealers";
   var BASE = "/consoledealers";
-  var BUILD = "mx37y4uv";
+  var BUILD = "mx3aaovy";
   var ACCOUNTS = {"demo-kabelo":"/consoledealers","demo-sipho":"/consoledealers/seller","demo-pixelvault":"/consoledealers/dealer"};
   var GO = window.__go || {};
   var FACTS = window.__facts || {};
